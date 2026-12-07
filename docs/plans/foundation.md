@@ -1,6 +1,6 @@
 # Plan: Chromium re-engineering lab (foundation, v4)
 
-> Status: waiting for the owner's decision (A / B / C at the end). Discussion: issue #1.
+> Status: waiting for the owner's decision (Yes / Partial / No at the end). Discussion: issue #1.
 > Earlier form: the Studio canvas `chromium-reengine` (tags v3, v4), kept as history. Research questions and sources: [research.md](research.md).
 
 **TLDR.** A $0 lab that tests whether AI agents can make Chromium measurably faster, lighter or safer without changing behaviour. Cheapest steps first: read and profile (no build), then one small library, and a full Chromium build only if that wins. You choose: **Yes** (whole plan), **Partial** (reading and profiling only) or **No** (stop). See the last section.
