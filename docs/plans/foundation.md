@@ -1,7 +1,9 @@
 # Plan: Chromium re-engineering lab (foundation, v4)
 
 > Status: waiting for the owner's decision (A / B / C at the end). Discussion: issue #1.
-> Earlier form: the Studio canvas `chromium-reengine` (tags v3, v4), kept as history.
+> Earlier form: the Studio canvas `chromium-reengine` (tags v3, v4), kept as history. Research questions and sources: [research.md](research.md).
+
+**TLDR.** A $0 lab that tests whether AI agents can make Chromium measurably faster, lighter or safer without changing behaviour. Cheapest steps first: read and profile (no build), then one small library, and a full Chromium build only if that wins. You choose: **Yes** (whole plan), **Partial** (reading and profiling only) or **No** (stop). See the last section.
 
 ## Goal
 Find out, cheaply and honestly, whether one developer with AI agents can make a **proven, behaviour-identical** improvement to Chromium (speed, memory or safety) and keep it alive across an upstream update.
@@ -9,12 +11,17 @@ Find out, cheaply and honestly, whether one developer with AI agents can make a 
 No optimism: every step has a gate that can say "no", and a "no" is a valid, written result.
 
 ## Scope
-| In | Out |
-|---|---|
-| An open lab, cheapest first: profile stock Chrome (no build) → test changes on one library built alone → full Chromium build only after a standalone win | Shipping a browser |
-| Control vs experiment builds, objective gates | New features, UI changes |
-| One target component | Whole-engine rewrites |
-| A LaTeX paper of measured results | Paid compute |
+**In**
+- An open lab, cheapest first: profile stock Chrome (no build) → test changes on one library built alone → full Chromium build only after a standalone win.
+- Control vs experiment builds, objective gates.
+- One target component.
+- A LaTeX paper of measured results.
+
+**Out**
+- Shipping a browser.
+- New features, UI changes.
+- Whole-engine rewrites.
+- Paid compute.
 
 **Cost:** $0 cash. Agent work uses the existing Claude plan; usage is measured on the first Phase 3 round and reported (pause only if it looks too high). Electricity not counted.
 
@@ -23,14 +30,17 @@ No optimism: every step has a gate that can say "no", and a "no" is a valid, wri
 
 ```mermaid
 flowchart LR
-    A[Agents propose<br/>3+ candidates] --> G{Gates}
-    G -->|unit tests| G2
-    G2{Area WPT} --> G3{Fuzzers}
-    G3 --> G4{Lockstep<br/>old vs new}
-    G4 --> G5{Pre-registered stats<br/>≥3% and ≥2× noise}
+    A[Agents propose<br/>3+ candidates] --> G{Unit tests}
+    G -->|pass| G2{Area WPT}
+    G2 -->|pass| G3{Fuzzers}
+    G3 -->|pass| G4{Lockstep<br/>old vs new}
+    G4 -->|pass| G5{Pre-registered stats<br/>≥3% and ≥2× noise}
     G5 -->|pass| W[Win: written up]
-    G5 -->|fail| N[Rejected, logged]
-    G -->|any fail| N
+    G -->|fail| N[Rejected, logged]
+    G2 -->|fail| N
+    G3 -->|fail| N
+    G4 -->|fail| N
+    G5 -->|fail| N
 ```
 
 ### Rejected alternatives
@@ -65,23 +75,25 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    P0[Phase 0 · Foundation<br/>this plan + issue] -->|owner yes| P1
+    P0[Phase 0 · Foundation<br/>this plan + issue] -->|Yes or Partial| P1
+    P0 -->|No| STOP0[Stop]
     P1[Phase 1 · Dec 7-13<br/>answer 20 questions at the source<br/>paper outline] --> P2
-    P2[Phase 2 · Dec 14-20 · no build<br/>profile stock Chrome, top-10 self-time<br/>pick target by score] --> P3
+    P2[Phase 2 · Dec 14-20 · no build<br/>profile stock Chrome, top-10 self-time<br/>pick target by score] -->|Yes| P3
+    P2 -->|Partial| ASK[Ask owner again<br/>before any build]
     P3[Phase 3 · Dec 21 - Jan 3 · under 20 GB<br/>build target alone, A/A noise,<br/>injected 2% slowdown, 3+ candidates] --> D3{Candidate passes all gates<br/>and ≥3% and ≥2× noise?}
-    D3 -->|no| NULL[Written null result<br/>project ends, no full build]
+    D3 -->|no, after 3 rounds| NULL[Written null result<br/>no full build; stop rule 2 report]
     D3 -->|yes| P4[Phase 4 · Jan 4-17 · ≤250 GB<br/>Chromium control vs experiment<br/>Speedometer 3.1 A/B, rebase to next milestone]
-    P4 --> D4{Browser-level CI<br/>excludes zero?}
+    P4 --> D4{Browser-level confidence<br/>interval excludes zero?}
     D4 -->|yes| WIN[Win + rebase time recorded]
     D4 -->|no| NOWIN[Written: no browser-level win]
 ```
 
 | # | When | What | Proof |
 |---|---|---|---|
-| 0 | now | This plan + issue | Fresh reviewer + owner yes |
-| 1 | Dec 7-13 | Answer the 20 questions at the source; LaTeX paper outline, no results | Every claim tagged by evidence class |
+| 0 | now | This plan + issue | Gate + fresh reviewer + owner yes |
+| 1 | Dec 7-13 | Answer the brief's 20 research questions ([research.md](research.md)) at the source; LaTeX paper outline, no results | Every claim tagged by evidence class |
 | 2 | Dec 14-20, no build | Profile stock Chrome on Speedometer 3.1 with WPR/WPA and Google's public symbols (fallback: Chrome's Perfetto tracing); top-10 self-time table; score targets, preferring one that builds on its own | Table with names resolved; target picked by score |
-| 3 | Dec 21 - Jan 3, <20 GB | Dev Drive; build the target library alone at a pinned commit; A/A noise run + injected 2% slowdown on its microbenchmark; 3+ agent candidates; all gates | One candidate passes everything and beats the pre-set minimum effect (≥3% on its microbenchmark **and** ≥2× the A/A noise; fixed and shown to the owner before candidates run), or a written null result that ends the project with no full build. First paper draft after this phase |
+| 3 | Dec 21 - Jan 3, <20 GB | Dev Drive; build the target library alone at a pinned commit; A/A noise run + injected 2% slowdown on its microbenchmark; 3+ agent candidates; all gates | One candidate passes everything and beats the pre-set minimum effect (≥3% on its microbenchmark **and** ≥2× the A/A noise; fixed and shown to the owner before candidates run, as information: no extra yes needed), or, after 3 rounds with no pass, a written null result: no full build, and stop rule 2 sends the owner the report. First paper draft after this phase |
 | 4 | Jan 4-17, only after a Phase 3 win, ≤250 GB | Chromium `--no-history` at a pinned stable tag; control and experiment with the same PGO profile; Speedometer 3.1 A/B; rebase onto the next milestone (every 2 weeks since Chrome 153) and time it | Browser-level A/B whose confidence interval excludes zero, or a written "no browser-level win"; rebase time recorded |
 
 ## Edge cases and risks
@@ -102,9 +114,9 @@ flowchart LR
     RUN[Lab running] --> S1{Injected 2% slowdown<br/>not caught in 30 runs/arm?}
     RUN --> S2{No candidate passes<br/>after 3 rounds?}
     RUN --> S3{Upstream landing<br/>the same change?}
-    RUN --> S4{Rebase of one patch<br/>> 1 day?}
-    RUN --> S5{One cycle > 8 h?<br/>first full build excluded}
-    S1 & S2 & S4 & S5 -->|yes| STOP[Pause + one-line report<br/>A/B/C to owner]
+    RUN --> S4{Rebase of one patch<br/>over 1 day?}
+    RUN --> S5{One cycle over 8 h?<br/>first full build excluded}
+    S1 & S2 & S4 & S5 -->|yes| STOP[Pause + one-line report<br/>with options to owner]
     S3 -->|yes, first time| SW[Switch target once]
     S3 -->|yes, again| STOP
 ```
@@ -115,10 +127,10 @@ flowchart LR
 4. Rebase of one patch onto the next milestone takes more than 1 day.
 5. One cycle (incremental rebuild + full A/A or A/B run) takes more than 8 h on this PC (first full build excluded).
 
-## Owner decision (one yes covers all)
-- **A) Approve the plan (recommended).** Also grants: a Dev Drive (admin once, growable file on C:, Defender stays on in performance mode: asynchronous scans); Visual Studio 2026 Community + Windows SDK 10.0.28000 + Debugging Tools when Phase 3 first needs them (no WSL); up to 250 GB disk (worst case fills it; the ASan build may first delete the rebuildable control output); the full Chromium build (checkout, 2 builds, 1 ASan build) only after a Phase 3 win; CPU any time, hidden low-priority builds that stop when the Claude app closes; benchmarks in headless Chrome on Windows, nothing on screen; repo stays private.
-- **B) Approve Phases 1-2 only** (reading + profiling stock Chrome, $0, installs only Microsoft's free WPA viewer); ask again before any build.
-- **C) Stop here.**
+## Owner decision (one answer covers all)
+- **Yes: approve the plan (recommended).** Also grants: a Dev Drive (admin once, growable file on C:, Defender stays on in performance mode: asynchronous scans); Visual Studio 2026 Community + Windows SDK 10.0.28000 + Debugging Tools when Phase 3 first needs them (no WSL); up to 250 GB disk (a hard cap on the Dev Drive's growth; the worst case uses all of it; the ASan build may first delete the rebuildable control output); the full Chromium build (checkout, 2 builds, 1 ASan build) only after a Phase 3 win; CPU any time, hidden low-priority builds that stop when the Claude app closes; benchmarks in headless Chrome on Windows, nothing on screen; repo stays private.
+- **Partial: approve Phases 1-2 only** (reading + profiling stock Chrome, $0, installs only Microsoft's free WPA viewer); ask again before any build.
+- **No: stop here.**
 
 ## Glossary
-**PGO** profile-guided optimisation · **ThinLTO** link-time optimisation · **WPT** Web Platform Tests · **WPR/WPA** Windows Performance Recorder/Analyzer · **A/A run** two identical builds compared, to measure noise · **ASan** AddressSanitizer, catches memory bugs · **Self-time** time inside a function itself · **Pinned** fixed to one exact upstream version · **Microbenchmark** a small timing test of one piece of code · **Dev Drive** a ReFS volume tuned for builds · **Confidence interval** the range the true difference likely sits in.
+**PGO** profile-guided optimisation · **ThinLTO** link-time optimisation · **WPT** Web Platform Tests · **WPR/WPA** Windows Performance Recorder/Analyzer · **A/A run** two identical builds compared, to measure noise · **ASan** AddressSanitizer, catches memory bugs · **Self-time** time inside a function itself · **Pinned** fixed to one exact upstream version · **Microbenchmark** a small timing test of one piece of code · **Dev Drive** a ReFS volume tuned for builds · **Confidence interval** the range the true difference likely sits in · **Noise** how much two identical runs differ · **Pre-registered** the pass bar is written down before results exist · **Null result** a written "it did not work" · **Round** 3+ candidates run once through every gate · **Lockstep** old and new code fed the same inputs, outputs compared · **Milestone** a Chrome release branch · **Rebase** moving our patch onto a newer upstream version · **Speedometer** the standard browser-speed benchmark · **Perfetto** Chrome's built-in tracing · **libFuzzer / FuzzTest** tools that feed random inputs to find crashes · **CFI / BOLT** a safety build flag / a post-link optimiser.
