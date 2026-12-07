@@ -60,7 +60,7 @@ flowchart LR
 
 **Part-selection score:** a leaf (few dependencies), has its own tests and fuzzers, C++ only, not already ported or planned by Google, size known. Start small, grow as the pace is proven.
 
-**Progress meter:** first-party C++ lines in the pinned checkout (counted with `tokei`, vendored third-party code excluded and reported separately) minus lines removed by landed Rust parts. Rust lines added are reported beside it. The real unit of 1:1 is behaviour (tests passing); line counts are only the rough meter.
+**Progress meter:** first-party C++ lines in the pinned checkout (counted with `tokei`, vendored third-party code excluded and reported separately; `third_party/blink` counts as first-party, its `web_tests` excluded; C++ shims count as unreplaced) minus lines removed by landed Rust parts. Rust lines added are reported beside it. The real unit of 1:1 is behaviour (tests passing); line counts are only the rough meter.
 
 ### Rejected alternatives
 | Option | Why not |
