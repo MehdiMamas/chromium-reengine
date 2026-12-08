@@ -1,0 +1,13 @@
+# Runs on GitHub's free runners (public repo). A full Chromium build cannot run here:
+# each job stops at 6 h and the first build takes about 16 h; full builds go to Google Cloud.
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck scripts/*.sh
