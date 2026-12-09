@@ -8,8 +8,7 @@
 
 #include "base/numerics/safe_conversions.h"
 #if defined(USE_RUST_APDU)
-#include "base/containers/span_rust.h"
-#include "components/apdu/apdu.rs.h"
+#include "components/apdu/apdu_rs_glue.h"
 #endif
 
 namespace apdu {
@@ -18,13 +17,12 @@ namespace apdu {
 std::optional<ApduResponse> ApduResponse::CreateFromMessage(
     base::span<const uint8_t> data) {
 #if defined(USE_RUST_APDU)
-  rust::Vec<uint8_t> body;
-  uint16_t status = 0;
-  if (!rs::parse_response(base::SpanToRustSlice(data), body, status)) {
+  auto parsed = rs::ParseResponse(data);
+  if (!parsed) {
     return std::nullopt;
   }
-  return ApduResponse(std::vector<uint8_t>(body.begin(), body.end()),
-                      static_cast<Status>(status));
+  return ApduResponse(std::move(parsed->first),
+                      static_cast<Status>(parsed->second));
 #else
   // Invalid message size, data is appended by status byte.
   if (data.size() < 2) {
@@ -50,9 +48,7 @@ ApduResponse::~ApduResponse() = default;
 
 std::vector<uint8_t> ApduResponse::GetEncodedResponse() const {
 #if defined(USE_RUST_APDU)
-  rust::Vec<uint8_t> encoded = rs::encode_response(
-      base::SpanToRustSlice(data_), base::strict_cast<uint16_t>(response_status_));
-  return std::vector<uint8_t>(encoded.begin(), encoded.end());
+  return rs::EncodeResponse(data_, base::strict_cast<uint16_t>(response_status_));
 #else
   std::vector<uint8_t> encoded_response = data_;
   encoded_response.push_back(

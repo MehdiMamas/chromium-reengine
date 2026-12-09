@@ -10,19 +10,14 @@
 #include <optional>
 #include <vector>
 
-#include "base/containers/span_rust.h"
 #include "base/strings/string_number_conversions.h"
-#include "components/apdu/apdu.rs.h"
 #include "components/apdu/apdu_command.h"
 #include "components/apdu/apdu_response.h"
+#include "components/apdu/apdu_rs_glue.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace apdu {
 namespace {
-
-std::vector<uint8_t> ToStd(const rust::Vec<uint8_t>& v) {
-  return std::vector<uint8_t>(v.begin(), v.end());
-}
 
 // Deterministic xorshift so a failure always reproduces.
 struct Rng {
@@ -72,30 +67,26 @@ void CheckOne(const std::vector<uint8_t>& m) {
   SCOPED_TRACE(base::HexEncode(base::span(m).first(std::min<size_t>(m.size(), 32))));
   // Command.
   std::optional<ApduCommand> c = ApduCommand::CreateFromMessage(m);
-  rs::CommandParts p{};
-  const bool ok = rs::parse_command(base::SpanToRustSlice(m), p);
-  ASSERT_EQ(c.has_value(), ok);
-  if (ok) {
-    ASSERT_EQ(c->cla(), p.cla);
-    ASSERT_EQ(c->ins(), p.ins);
-    ASSERT_EQ(c->p1(), p.p1);
-    ASSERT_EQ(c->p2(), p.p2);
-    ASSERT_EQ(c->response_length(), p.response_length);
-    ASSERT_EQ(c->data(), ToStd(p.data));
+  std::optional<rs::ParsedCommand> p = rs::ParseCommand(m);
+  ASSERT_EQ(c.has_value(), p.has_value());
+  if (p) {
+    ASSERT_EQ(c->cla(), p->cla);
+    ASSERT_EQ(c->ins(), p->ins);
+    ASSERT_EQ(c->p1(), p->p1);
+    ASSERT_EQ(c->p2(), p->p2);
+    ASSERT_EQ(c->response_length(), p->response_length);
+    ASSERT_EQ(c->data(), p->data);
     ASSERT_EQ(c->GetEncodedCommand(),
-              ToStd(rs::encode_command(p.cla, p.ins, p.p1, p.p2, p.response_length,
-                                       base::SpanToRustSlice(c->data()))));
+              rs::EncodeCommand(p->cla, p->ins, p->p1, p->p2, p->response_length, p->data));
   }
   // Response.
   std::optional<ApduResponse> r = ApduResponse::CreateFromMessage(m);
-  rust::Vec<uint8_t> body;
-  uint16_t status = 0;
-  ASSERT_EQ(r.has_value(), rs::parse_response(base::SpanToRustSlice(m), body, status));
-  if (r) {
-    ASSERT_EQ(r->data(), ToStd(body));
-    ASSERT_EQ(static_cast<uint16_t>(r->status()), status);
-    ASSERT_EQ(r->GetEncodedResponse(),
-              ToStd(rs::encode_response(base::SpanToRustSlice(body), status)));
+  auto pr = rs::ParseResponse(m);
+  ASSERT_EQ(r.has_value(), pr.has_value());
+  if (pr) {
+    ASSERT_EQ(r->data(), pr->first);
+    ASSERT_EQ(static_cast<uint16_t>(r->status()), pr->second);
+    ASSERT_EQ(r->GetEncodedResponse(), rs::EncodeResponse(pr->first, pr->second));
   }
 }
 
@@ -128,7 +119,7 @@ TEST(ApduLockstep, EncodeEdges) {
       std::vector<uint8_t> data(lc, 0x5A);
       ApduCommand cmd(1, 2, 3, 4, le, data);
       EXPECT_EQ(cmd.GetEncodedCommand(),
-                ToStd(rs::encode_command(1, 2, 3, 4, le, base::SpanToRustSlice(data))))
+                rs::EncodeCommand(1, 2, 3, 4, le, data))
           << "le=" << le << " lc=" << lc;
     }
   }

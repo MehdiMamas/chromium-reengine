@@ -8,27 +8,40 @@
 
 #[cxx::bridge(namespace = "apdu::rs")]
 mod ffi {
-    struct CommandParts {
+    /// A parsed command; its data is message[data_start..data_start + data_len].
+    struct CommandHeader {
         cla: u8,
         ins: u8,
         p1: u8,
         p2: u8,
         response_length: usize,
-        data: Vec<u8>,
+        data_start: usize,
+        data_len: usize,
+    }
+
+    /// An encoding: head[..head_len], then the first body_len bytes of the
+    /// caller's body, then tail[..tail_len]. Returning layout, not a Vec, keeps
+    /// the body to one copy (a Vec would be copied again into std::vector).
+    struct Frame {
+        head: [u8; 7],
+        head_len: usize,
+        body_len: usize,
+        tail: [u8; 2],
+        tail_len: usize,
     }
 
     extern "Rust" {
-        fn parse_command(message: &[u8], out: &mut CommandParts) -> bool;
+        fn parse_command(message: &[u8], out: &mut CommandHeader) -> bool;
         fn encode_command(
             cla: u8,
             ins: u8,
             p1: u8,
             p2: u8,
             response_length: usize,
-            data: &[u8],
-        ) -> Vec<u8>;
-        fn parse_response(message: &[u8], data: &mut Vec<u8>, status: &mut u16) -> bool;
-        fn encode_response(data: &[u8], status: u16) -> Vec<u8>;
+            data_len: usize,
+        ) -> Frame;
+        fn parse_response(message: &[u8], body_len: &mut usize, status: &mut u16) -> bool;
+        fn encode_response(data_len: usize, status: u16) -> Frame;
     }
 }
 
@@ -48,65 +61,67 @@ fn response_length(raw: usize) -> usize {
     if raw == 0 { MAX_RESPONSE_LENGTH } else { raw }
 }
 
-fn parse_command(m: &[u8], out: &mut ffi::CommandParts) -> bool {
+fn parse_command(m: &[u8], out: &mut ffi::CommandHeader) -> bool {
     if m.len() < MIN_HEADER || m.len() > MAX_LENGTH {
         return false;
     }
-    let (le, data): (usize, &[u8]) = match m.len() {
-        MIN_HEADER => (0, &[]),
+    let (le, data_len): (usize, usize) = match m.len() {
+        MIN_HEADER => (0, 0),
         5 | 6 => return false,
         // Every longer form starts its length field with a zero byte.
         _ if m[4] != 0 => return false,
-        DATA_OFFSET => (response_length(be16(m, LENGTH_OFFSET)), &[]),
+        DATA_OFFSET => (response_length(be16(m, LENGTH_OFFSET)), 0),
         n => {
             let lc = be16(m, LENGTH_OFFSET);
             if n == lc + DATA_OFFSET {
-                (0, &m[DATA_OFFSET..])
+                (0, lc)
             } else if n == lc + DATA_OFFSET + 2 {
-                (response_length(be16(m, DATA_OFFSET + lc)), &m[DATA_OFFSET..n - 2])
+                (response_length(be16(m, DATA_OFFSET + lc)), lc)
             } else {
                 return false;
             }
         }
     };
-    *out = ffi::CommandParts {
+    *out = ffi::CommandHeader {
         cla: m[0],
         ins: m[1],
         p1: m[2],
         p2: m[3],
         response_length: le,
-        data: data.to_vec(),
+        data_start: if data_len > 0 { DATA_OFFSET } else { 0 },
+        data_len,
     };
     true
 }
 
-fn encode_command(cla: u8, ins: u8, p1: u8, p2: u8, response_length: usize, data: &[u8]) -> Vec<u8> {
-    let mut e = vec![cla, ins, p1, p2];
-    if !data.is_empty() {
-        let lc = data.len().min(MAX_DATA_LENGTH);
-        e.extend_from_slice(&[0, (lc >> 8) as u8, lc as u8]);
-        e.extend_from_slice(&data[..lc]);
+fn encode_command(cla: u8, ins: u8, p1: u8, p2: u8, response_length: usize, data_len: usize) -> ffi::Frame {
+    let mut f = ffi::Frame { head: [cla, ins, p1, p2, 0, 0, 0], head_len: 4, body_len: 0, tail: [0; 2], tail_len: 0 };
+    if data_len > 0 {
+        let lc = data_len.min(MAX_DATA_LENGTH);
+        f.head[5] = (lc >> 8) as u8;
+        f.head[6] = lc as u8;
+        f.head_len = 7;
+        f.body_len = lc;
     } else if response_length > 0 {
-        e.push(0);
+        f.head_len = 5;
     }
     if response_length > 0 {
         let le = response_length.min(MAX_RESPONSE_LENGTH);
-        e.extend_from_slice(&[(le >> 8) as u8, le as u8]);
+        f.tail = [(le >> 8) as u8, le as u8];
+        f.tail_len = 2;
     }
-    e
+    f
 }
 
-fn parse_response(m: &[u8], data: &mut Vec<u8>, status: &mut u16) -> bool {
-    let Some(body_len) = m.len().checked_sub(2) else {
+fn parse_response(m: &[u8], body_len: &mut usize, status: &mut u16) -> bool {
+    let Some(n) = m.len().checked_sub(2) else {
         return false;
     };
-    *data = m[..body_len].to_vec();
-    *status = u16::from_be_bytes([m[body_len], m[body_len + 1]]);
+    *body_len = n;
+    *status = u16::from_be_bytes([m[n], m[n + 1]]);
     true
 }
 
-fn encode_response(data: &[u8], status: u16) -> Vec<u8> {
-    let mut e = data.to_vec();
-    e.extend_from_slice(&status.to_be_bytes());
-    e
+fn encode_response(data_len: usize, status: u16) -> ffi::Frame {
+    ffi::Frame { head: [0; 7], head_len: 0, body_len: data_len, tail: status.to_be_bytes(), tail_len: 2 }
 }

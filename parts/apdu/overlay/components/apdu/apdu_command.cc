@@ -4,10 +4,11 @@
 
 #include "components/apdu/apdu_command.h"
 
+#include <utility>
+
 #include "base/check_op.h"
 #if defined(USE_RUST_APDU)
-#include "base/containers/span_rust.h"
-#include "components/apdu/apdu.rs.h"
+#include "components/apdu/apdu_rs_glue.h"
 #endif
 
 namespace apdu {
@@ -27,13 +28,12 @@ uint16_t ParseMessageLength(base::span<const uint8_t> message, size_t offset) {
 std::optional<ApduCommand> ApduCommand::CreateFromMessage(
     base::span<const uint8_t> message) {
 #if defined(USE_RUST_APDU)
-  rs::CommandParts parts{};
-  if (!rs::parse_command(base::SpanToRustSlice(message), parts)) {
+  std::optional<rs::ParsedCommand> p = rs::ParseCommand(message);
+  if (!p) {
     return std::nullopt;
   }
-  return ApduCommand(parts.cla, parts.ins, parts.p1, parts.p2,
-                     parts.response_length,
-                     std::vector<uint8_t>(parts.data.begin(), parts.data.end()));
+  return ApduCommand(p->cla, p->ins, p->p1, p->p2, p->response_length,
+                     std::move(p->data));
 #else
   if (message.size() < kApduMinHeader || message.size() > kApduMaxLength)
     return std::nullopt;
@@ -122,9 +122,7 @@ ApduCommand::~ApduCommand() = default;
 
 std::vector<uint8_t> ApduCommand::GetEncodedCommand() const {
 #if defined(USE_RUST_APDU)
-  rust::Vec<uint8_t> encoded = rs::encode_command(
-      cla_, ins_, p1_, p2_, response_length_, base::SpanToRustSlice(data_));
-  return std::vector<uint8_t>(encoded.begin(), encoded.end());
+  return rs::EncodeCommand(cla_, ins_, p1_, p2_, response_length_, data_);
 #else
   std::vector<uint8_t> encoded = {cla_, ins_, p1_, p2_};
 
