@@ -47,15 +47,18 @@ jobs:
           echo "build_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"; df -h "$W"
       - name: Gates
         run: |
-          cd "$W/src"; set -o pipefail
-          out/cpp/apdu_unittests 2>&1 | tee "$W/unit-cpp.txt"
-          out/rs/apdu_unittests 2>&1 | tee "$W/unit-rs.txt"
-          out/cpp/apdu_lockstep_unittests 2>&1 | tee "$W/lockstep.txt"
-          # The Rust build really calls Rust: its apdu objects must reference the bridge.
-          nm -C out/rs/apdu_unittests | grep -q 'apdu::rs::parse_command' && echo "rust bridge linked" | tee "$W/linked.txt"
+          cd "$W/src"; set +e; fail=0
+          gate() { name=$1; shift; "$@" > "$W/$name.txt" 2>&1; rc=$?; echo "$name exit $rc" >> "$W/$name.txt"; [ $rc -eq 0 ] || fail=1; }
+          gate unit-cpp out/cpp/apdu_unittests
+          gate unit-rs out/rs/apdu_unittests
+          gate lockstep out/cpp/apdu_lockstep_unittests
+          # The Rust build must really call Rust: the bridge symbol has to be linked in.
+          nm -C out/rs/apdu_unittests > "$W/nm.txt"
+          gate linked grep -c 'apdu::rs::parse_command' "$W/nm.txt"
           { echo "## part apdu gates"; echo "- checkout: $((sync_s/60)) min, checkout+build: $((build_s/60)) min"
             for f in unit-cpp unit-rs lockstep linked; do echo "### $f"; echo '```'; tail -3 "$W/$f.txt"; echo '```'; done
           } >> "$GITHUB_STEP_SUMMARY"
+          exit $fail
       - uses: actions/upload-artifact@v4
         if: always()
         with:

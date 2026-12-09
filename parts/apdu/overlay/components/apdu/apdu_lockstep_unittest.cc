@@ -49,7 +49,9 @@ std::vector<uint8_t> MakeMessage(Rng& rng) {
   if (mode == 1) {  // header + Le only
     m.insert(m.end(), {0, rng.Byte(), rng.Byte()});
   } else {
-    const size_t lc = mode == 4 ? 65535 - rng.Next() % 3 : rng.Next() % 300;
+    // Near-maximum Lc is slow to generate, so only 1 in 50 of mode 4.
+    const size_t lc = (mode == 4 && rng.Next() % 50 == 0) ? 65535 - rng.Next() % 3
+                                                         : rng.Next() % 300;
     m.insert(m.end(), {0, static_cast<uint8_t>(lc >> 8), static_cast<uint8_t>(lc)});
     for (size_t i = 0; i < lc; ++i) m.push_back(rng.Byte());
     if (rng.Next() & 1) {
@@ -102,6 +104,20 @@ TEST(ApduLockstep, GeneratedMessages) {
   for (int i = 0; i < 200000; ++i) {
     ASSERT_NO_FATAL_FAILURE(CheckOne(MakeMessage(rng)));
   }
+}
+
+// Edges random generation rarely or never hits.
+TEST(ApduLockstep, FixedEdges) {
+  CheckOne({1, 2, 3, 4, 0, 0, 0});                      // Le 0 means 65536
+  CheckOne(std::vector<uint8_t>(65545, 0));             // max length
+  CheckOne(std::vector<uint8_t>(65546, 0));             // one past max
+  std::vector<uint8_t> max_lc = {1, 2, 3, 4, 0, 0xFF, 0xFF};
+  max_lc.resize(7 + 65535, 0x11);
+  CheckOne(max_lc);
+  max_lc.insert(max_lc.end(), {0, 0});
+  CheckOne(max_lc);
+  CheckOne({});
+  CheckOne({0x90});
 }
 
 // Encoding clamps oversized fields; check the edges directly.
