@@ -1,0 +1,64 @@
+# Phase 3, part components/apdu: build the C++ and the Rust version side by side on a
+# free runner and run the gates (upstream unit tests on both, C++-vs-Rust lockstep).
+name: part-apdu
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk (drop preinstalled SDKs we never use)
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+      - name: Pick the largest disk
+        run: |
+          sudo mkdir -p /mnt/cr && sudo chown "$USER" /mnt/cr
+          a_root=$(df --output=avail / | tail -1); a_mnt=$(df --output=avail /mnt | tail -1)
+          if [ "$a_mnt" -gt "$a_root" ]; then W=/mnt/cr; else W="$HOME/cr"; mkdir -p "$W"; fi
+          echo "W=$W" >> "$GITHUB_ENV"; echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Checkout Chromium 159.0.8154.59 (no history)
+        run: |
+          cd "$W"
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          export PATH="$W/depot_tools:$PATH"
+          cat > .gclient <<'G'
+          solutions = [{ "name": "src", "url": "https://chromium.googlesource.com/chromium/src.git",
+            "managed": False, "custom_deps": {}, "custom_vars": {} }]
+          G
+          gclient sync --revision src@refs/tags/159.0.8154.59 --no-history -j 8
+          echo "sync_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Apply the apdu overlay
+        run: cp -rv parts/apdu/overlay/. "$W/src/"
+      - name: Build C++ (flag off) and Rust (flag on)
+        run: |
+          export PATH="$W/depot_tools:$PATH"; cd "$W/src"
+          for v in cpp rs; do
+            mkdir -p out/$v
+            printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' \
+              'use_remoteexec = false' "use_rust_apdu = $([ $v = rs ] && echo true || echo false)" > out/$v/args.gn
+            gn gen out/$v
+          done
+          autoninja -C out/cpp apdu_unittests apdu_lockstep_unittests
+          autoninja -C out/rs apdu_unittests
+          echo "build_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"; df -h "$W"
+      - name: Gates
+        run: |
+          cd "$W/src"; set -o pipefail
+          out/cpp/apdu_unittests 2>&1 | tee "$W/unit-cpp.txt"
+          out/rs/apdu_unittests 2>&1 | tee "$W/unit-rs.txt"
+          out/cpp/apdu_lockstep_unittests 2>&1 | tee "$W/lockstep.txt"
+          # The Rust build really calls Rust: its apdu objects must reference the bridge.
+          nm -C out/rs/apdu_unittests | grep -q 'apdu::rs::parse_command' && echo "rust bridge linked" | tee "$W/linked.txt"
+          { echo "## part apdu gates"; echo "- checkout: $((sync_s/60)) min, checkout+build: $((build_s/60)) min"
+            for f in unit-cpp unit-rs lockstep linked; do echo "### $f"; echo '```'; tail -3 "$W/$f.txt"; echo '```'; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-apdu-gates
+          path: ${{ env.W }}/*.txt
+          if-no-files-found: ignore

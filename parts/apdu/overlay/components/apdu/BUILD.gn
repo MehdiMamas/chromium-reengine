@@ -1,0 +1,85 @@
+# Copyright 2018 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
+# chromium-reengine overlay: adds the Rust port (apdu.rs), the use_rust_apdu
+# switch and two small test targets. Upstream targets are unchanged otherwise.
+
+import("//build/rust/rust_static_library.gni")
+import("//testing/libfuzzer/fuzzer_test.gni")
+import("//testing/test.gni")
+
+declare_args() {
+  # Route ApduCommand/ApduResponse parsing and encoding through apdu.rs.
+  use_rust_apdu = false
+}
+
+rust_static_library("apdu_rs") {
+  crate_root = "apdu.rs"
+  sources = [ "apdu.rs" ]
+  cxx_bindings = [ "apdu.rs" ]
+  allow_unsafe = true  # the cxx bridge's generated glue
+}
+
+component("apdu") {
+  sources = [
+    "apdu_command.cc",
+    "apdu_command.h",
+    "apdu_response.cc",
+    "apdu_response.h",
+  ]
+
+  defines = [ "IS_APDU_IMPL" ]
+
+  deps = [ "//base" ]
+
+  if (use_rust_apdu) {
+    defines += [ "USE_RUST_APDU" ]
+    deps += [ ":apdu_rs" ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "apdu_unittest.cc" ]
+
+  deps = [
+    ":apdu",
+    "//base",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}
+
+# Upstream runs these inside components_unittests; this standalone target
+# builds in minutes instead of hours.
+test("apdu_unittests") {
+  deps = [
+    ":unit_tests",
+    "//base/test:run_all_unittests",
+  ]
+}
+
+# C++ and Rust side by side in one binary, so it only exists in the C++ build.
+if (!use_rust_apdu) {
+  test("apdu_lockstep_unittests") {
+    sources = [ "apdu_lockstep_unittest.cc" ]
+    deps = [
+      ":apdu",
+      ":apdu_rs",
+      "//base",
+      "//base/test:run_all_unittests",
+      "//testing/gtest",
+    ]
+  }
+}
+
+fuzzer_test("apdu_fuzzer") {
+  sources = [ "apdu_fuzzer.cc" ]
+  deps = [
+    ":apdu",
+    "//base",
+    "//testing/libfuzzer:libfuzzer_base_wrappers",
+  ]
+  libfuzzer_options = [ "max_len=65535" ]
+}
