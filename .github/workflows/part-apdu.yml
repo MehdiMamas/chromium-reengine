@@ -4,7 +4,12 @@
 #   fuzz  - 1 h libFuzzer+ASan run that crashes on any C++/Rust disagreement
 #   bench - same workload through the public API, Rust median at most 5% slower
 name: part-apdu
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      kinds:
+        description: 'Gates to run, as a JSON list'
+        default: '["unit","fuzz","bench"]'
 permissions:
   contents: read
 jobs:
@@ -14,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [unit, fuzz, bench]
+        kind: ${{ fromJSON(inputs.kinds || '["unit","fuzz","bench"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Free disk (drop preinstalled SDKs we never use)

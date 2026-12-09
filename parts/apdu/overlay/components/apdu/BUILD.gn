@@ -90,7 +90,10 @@ if (!use_rust_apdu) {
 executable("apdu_bench") {
   testonly = true
   sources = [ "apdu_bench.cc" ]
-  deps = [ ":apdu" ]
+  deps = [
+    ":apdu",
+    "//base",
+  ]
 }
 
 fuzzer_test("apdu_fuzzer") {
