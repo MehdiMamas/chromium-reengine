@@ -1,0 +1,54 @@
+# Phase 3 step 0: can a free GitHub runner (4 CPU, 16 GB, 6 h limit) check out the pinned
+# Chromium tag and build + run the components/apdu tests? Records time and disk for the plan.
+name: runner-control
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apdu-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Free disk (drop preinstalled SDKs we never use)
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+      - name: Pick the largest disk
+        run: |
+          df -h / /mnt; nproc; free -g
+          sudo mkdir -p /mnt/cr && sudo chown "$USER" /mnt/cr
+          a_root=$(df --output=avail / | tail -1); a_mnt=$(df --output=avail /mnt | tail -1)
+          if [ "$a_mnt" -gt "$a_root" ]; then W=/mnt/cr; else W="$HOME/cr"; mkdir -p "$W"; fi
+          echo "W=$W" >> "$GITHUB_ENV"; echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Checkout Chromium 159.0.8154.59 (no history)
+        run: |
+          cd "$W"
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          export PATH="$W/depot_tools:$PATH"
+          cat > .gclient <<'G'
+          solutions = [{ "name": "src", "url": "https://chromium.googlesource.com/chromium/src.git",
+            "managed": False, "custom_deps": {}, "custom_vars": {} }]
+          G
+          gclient sync --revision src@refs/tags/159.0.8154.59 --no-history -j 8
+          echo "sync_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"; df -h "$W"
+      - name: Build apdu_unittests (C++ control)
+        run: |
+          export PATH="$W/depot_tools:$PATH"; cd "$W/src"
+          # Chromium only builds these tests inside the huge components_unittests; a small target keeps us under 6 h.
+          printf '\nimport("//testing/test.gni")\ntest("apdu_unittests") {\n  deps = [ ":unit_tests", "//base/test:run_all_unittests" ]\n}\n' >> components/apdu/BUILD.gn
+          mkdir -p out/c
+          printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' 'use_remoteexec = false' > out/c/args.gn
+          gn gen out/c
+          autoninja -C out/c apdu_unittests
+          echo "build_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"; df -h "$W"
+      - name: Run tests
+        run: |
+          cd "$W/src"; out/c/apdu_unittests | tee "$W/apdu-tests.txt"
+          { echo "## apdu C++ control on a free runner"; echo "- checkout: $((sync_s/60)) min"; echo "- checkout+build: $((build_s/60)) min"
+            echo '```'; tail -5 "$W/apdu-tests.txt"; df -h "$W" | tail -1; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apdu-control
+          path: ${{ env.W }}/apdu-tests.txt
+          if-no-files-found: ignore
