@@ -50,7 +50,9 @@ jobs:
       - name: Delete the C++ path (landed only)
         if: matrix.kind == 'landed'
         run: |
-          sudo apt-get install -y -qq unifdef tokei
+          sudo apt-get update -qq && sudo apt-get install -y -qq unifdef
+          # tokei is not packaged for Ubuntu 24.04; use its official release binary.
+          curl -sSL https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz -C /usr/local/bin tokei
           cd "$W/src/components/apdu"
           # unifdef exits 1 when it changed the file.
           for f in apdu_command.cc apdu_response.cc; do unifdef -DUSE_RUST_APDU -m "$f" || [ $? -eq 1 ]; done
