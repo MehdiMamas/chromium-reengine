@@ -3,6 +3,7 @@
 #   unit  - upstream unit tests on both builds, C++-vs-Rust lockstep, Rust really linked
 #   fuzz  - 1 h libFuzzer+ASan run that crashes on any C++/Rust disagreement
 #   bench - same workload through the public API, Rust median at most 5% slower
+#   landed - the C++ path deleted (unifdef), upstream tests on the Rust-only build, meter delta
 name: part-apdu
 on:
   workflow_dispatch:
@@ -43,7 +44,33 @@ jobs:
           G
           gclient sync --revision src@refs/tags/159.0.8154.59 --no-history -j 8
       - name: Apply the apdu overlay
-        run: cp -rv parts/apdu/overlay/. "$W/src/"
+        run: |
+          mkdir -p "$W/upstream" && git -C "$W/src" archive HEAD components/apdu | tar -x -C "$W/upstream"
+          cp -rv parts/apdu/overlay/. "$W/src/"
+      - name: Delete the C++ path (landed only)
+        if: matrix.kind == 'landed'
+        run: |
+          sudo apt-get install -y -qq unifdef tokei
+          cd "$W/src/components/apdu"
+          # unifdef exits 1 when it changed the file.
+          for f in apdu_command.cc apdu_response.cc; do unifdef -DUSE_RUST_APDU -m "$f" || [ $? -eq 1 ]; done
+          if grep -n USE_RUST_APDU apdu_command.cc apdu_response.cc; then exit 1; fi
+          sed -i 's/use_rust_apdu = false/use_rust_apdu = true/' BUILD.gn
+          # Gate-only files are not shipped, so they are not counted.
+          mkdir -p "$W/landed" && cp apdu_command.* apdu_response.* apdu_rs_glue.h apdu.rs BUILD.gn "$W/landed/"
+          cp -r "$W/upstream/components/apdu" "$W/upstream-apdu"
+          tokei -o json "$W/upstream-apdu" > "$W/tokei-before.json"
+          tokei -o json "$W/landed" > "$W/tokei-after.json"
+          python3 - "$W" > "$W/meter.txt" <<'M'
+          import json, sys
+          w = sys.argv[1]; cpp = ("Cpp", "CHeader", "CppHeader", "C")  # tokei JSON names
+          def code(f, langs):
+              d = json.load(open(f"{w}/{f}"))
+              return sum(d[l]["code"] for l in langs if l in d)
+          b = code("tokei-before.json", cpp); a = code("tokei-after.json", cpp); r = code("tokei-after.json", ("Rust",))
+          print(f"C/C++ code lines in components/apdu: before {b}, after {a}, removed {b - a}; Rust added {r}")
+          M
+          cat "$W/meter.txt"
       - name: Build
         run: |
           export PATH="$W/depot_tools:$PATH"; cd "$W/src"
@@ -60,6 +87,8 @@ jobs:
                    autoninja -C out/fuzz apdu_diff_fuzzer ;;
             bench) gen cpp 'use_rust_apdu = false'; gen rs 'use_rust_apdu = true'
                    autoninja -C out/cpp apdu_bench; autoninja -C out/rs apdu_bench ;;
+            landed) gen landed ''
+                   autoninja -C out/landed apdu_unittests ;;
           esac
           echo "build_min=$(( ($(date +%s) - start) / 60 ))" >> "$GITHUB_ENV"; df -h "$W"
       - name: Gate
@@ -92,6 +121,11 @@ jobs:
               awk -v c="$c" -v r="$r" 'BEGIN { exit !(r <= c * 1.05) }' || fail=1
               echo "bench exit $fail" >> "$W/bench.txt"
               files="bench" ;;
+            landed)
+              gate unit-landed out/landed/apdu_unittests
+              nm -C out/landed/apdu_unittests > "$W/nm.txt"
+              gate linked grep -c 'apdu::rs::parse_command' "$W/nm.txt"
+              files="unit-landed linked meter" ;;
           esac
           { echo "## part apdu: ${{ matrix.kind }}"; echo "- checkout+build: $build_min min"
             for f in $files; do echo "### $f"; echo '```'; tail -6 "$W/$f.txt"; echo '```'; done
@@ -105,4 +139,5 @@ jobs:
             ${{ env.W }}/*.txt
             ${{ env.W }}/*.ns
             ${{ env.W }}/crashes/
+            ${{ env.W }}/landed/
           if-no-files-found: ignore
