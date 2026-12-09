@@ -72,6 +72,25 @@ if (!use_rust_apdu) {
       "//testing/gtest",
     ]
   }
+
+  # Crashes on any input where C++ and Rust disagree.
+  fuzzer_test("apdu_diff_fuzzer") {
+    sources = [ "apdu_diff_fuzzer.cc" ]
+    deps = [
+      ":apdu",
+      ":apdu_rs",
+      "//base",
+      "//testing/libfuzzer:libfuzzer_base_wrappers",
+    ]
+    libfuzzer_options = [ "max_len=65546" ]
+  }
+}
+
+# Speed gate; built in both settings and compared by the workflow.
+executable("apdu_bench") {
+  testonly = true
+  sources = [ "apdu_bench.cc" ]
+  deps = [ ":apdu" ]
 }
 
 fuzzer_test("apdu_fuzzer") {

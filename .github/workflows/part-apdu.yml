@@ -1,13 +1,20 @@
-# Phase 3, part components/apdu: build the C++ and the Rust version side by side on a
-# free runner and run the gates (upstream unit tests on both, C++-vs-Rust lockstep).
+# Phase 3, part components/apdu: build the C++ and the Rust version side by side on
+# free runners and run the gates in parallel:
+#   unit  - upstream unit tests on both builds, C++-vs-Rust lockstep, Rust really linked
+#   fuzz  - 1 h libFuzzer+ASan run that crashes on any C++/Rust disagreement
+#   bench - same workload through the public API, Rust median at most 5% slower
 name: part-apdu
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  gates:
+  gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [unit, fuzz, bench]
     steps:
       - uses: actions/checkout@v4
       - name: Free disk (drop preinstalled SDKs we never use)
@@ -30,38 +37,67 @@ jobs:
             "managed": False, "custom_deps": {}, "custom_vars": {} }]
           G
           gclient sync --revision src@refs/tags/159.0.8154.59 --no-history -j 8
-          echo "sync_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
       - name: Apply the apdu overlay
         run: cp -rv parts/apdu/overlay/. "$W/src/"
-      - name: Build C++ (flag off) and Rust (flag on)
+      - name: Build
         run: |
           export PATH="$W/depot_tools:$PATH"; cd "$W/src"
-          for v in cpp rs; do
-            mkdir -p out/$v
-            printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' \
-              'use_remoteexec = false' "use_rust_apdu = $([ $v = rs ] && echo true || echo false)" > out/$v/args.gn
-            gn gen out/$v
-          done
-          autoninja -C out/cpp apdu_unittests apdu_lockstep_unittests
-          autoninja -C out/rs apdu_unittests
-          echo "build_s=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"; df -h "$W"
-      - name: Gates
+          base='is_debug = false
+          is_component_build = false
+          symbol_level = 0
+          use_remoteexec = false'
+          gen() { mkdir -p out/$1; printf '%s\n%s\n' "$base" "$2" > out/$1/args.gn; gn gen out/$1; }
+          case "${{ matrix.kind }}" in
+            unit)  gen cpp 'use_rust_apdu = false'; gen rs 'use_rust_apdu = true'
+                   autoninja -C out/cpp apdu_unittests apdu_lockstep_unittests
+                   autoninja -C out/rs apdu_unittests ;;
+            fuzz)  gen fuzz "$(printf '%s\n' 'use_rust_apdu = false' 'use_libfuzzer = true' 'is_asan = true' 'dcheck_always_on = true')"
+                   autoninja -C out/fuzz apdu_diff_fuzzer ;;
+            bench) gen cpp 'use_rust_apdu = false'; gen rs 'use_rust_apdu = true'
+                   autoninja -C out/cpp apdu_bench; autoninja -C out/rs apdu_bench ;;
+          esac
+          echo "build_min=$(( ($(date +%s) - start) / 60 ))" >> "$GITHUB_ENV"; df -h "$W"
+      - name: Gate
         run: |
           cd "$W/src"; set +e; fail=0
           gate() { name=$1; shift; "$@" > "$W/$name.txt" 2>&1; rc=$?; echo "$name exit $rc" >> "$W/$name.txt"; [ $rc -eq 0 ] || fail=1; }
-          gate unit-cpp out/cpp/apdu_unittests
-          gate unit-rs out/rs/apdu_unittests
-          gate lockstep out/cpp/apdu_lockstep_unittests
-          # The Rust build must really call Rust: the bridge symbol has to be linked in.
-          nm -C out/rs/apdu_unittests > "$W/nm.txt"
-          gate linked grep -c 'apdu::rs::parse_command' "$W/nm.txt"
-          { echo "## part apdu gates"; echo "- checkout: $((sync_s/60)) min, checkout+build: $((build_s/60)) min"
-            for f in unit-cpp unit-rs lockstep linked; do echo "### $f"; echo '```'; tail -3 "$W/$f.txt"; echo '```'; done
+          case "${{ matrix.kind }}" in
+            unit)
+              gate unit-cpp out/cpp/apdu_unittests
+              gate unit-rs out/rs/apdu_unittests
+              gate lockstep out/cpp/apdu_lockstep_unittests
+              # The Rust build must really call Rust: the bridge symbol has to be linked in.
+              nm -C out/rs/apdu_unittests > "$W/nm.txt"
+              gate linked grep -c 'apdu::rs::parse_command' "$W/nm.txt"
+              files="unit-cpp unit-rs lockstep linked" ;;
+            fuzz)
+              mkdir -p "$W/corpus" "$W/crashes"
+              gate fuzz out/fuzz/apdu_diff_fuzzer -max_total_time=3600 -max_len=65546 \
+                -rss_limit_mb=4096 -artifact_prefix="$W/crashes/" -print_final_stats=1 "$W/corpus"
+              files="fuzz" ;;
+            bench)
+              # Alternate the two binaries so drift on the runner hits both equally.
+              for i in $(seq 15); do
+                taskset -c 1 out/cpp/apdu_bench | cut -d' ' -f1 >> "$W/cpp.ns"
+                taskset -c 1 out/rs/apdu_bench | cut -d' ' -f1 >> "$W/rs.ns"
+              done
+              med() { sort -n "$1" | sed -n 8p; }
+              c=$(med "$W/cpp.ns"); r=$(med "$W/rs.ns")
+              awk -v c="$c" -v r="$r" 'BEGIN { printf "C++ median %.2f ns/msg, Rust median %.2f ns/msg, Rust/C++ = %.3f (gate <= 1.050)\n", c, r, r/c }' > "$W/bench.txt"
+              awk -v c="$c" -v r="$r" 'BEGIN { exit !(r <= c * 1.05) }' || fail=1
+              echo "bench exit $fail" >> "$W/bench.txt"
+              files="bench" ;;
+          esac
+          { echo "## part apdu: ${{ matrix.kind }}"; echo "- checkout+build: $build_min min"
+            for f in $files; do echo "### $f"; echo '```'; tail -6 "$W/$f.txt"; echo '```'; done
           } >> "$GITHUB_STEP_SUMMARY"
           exit $fail
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: part-apdu-gates
-          path: ${{ env.W }}/*.txt
+          name: part-apdu-${{ matrix.kind }}
+          path: |
+            ${{ env.W }}/*.txt
+            ${{ env.W }}/*.ns
+            ${{ env.W }}/crashes/
           if-no-files-found: ignore
