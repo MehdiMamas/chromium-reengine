@@ -85,7 +85,6 @@ int main() {
         std::chrono::steady_clock::now() - t0;
     best = std::min(best, d.count() / corpus.size());
   }
-  printf("%.2f %zu
-", best, sink);  // sink keeps the work from being optimised out
+  printf("%.2f %zu\n", best, sink);  // sink keeps the work from being optimised out
   return 0;
 }
