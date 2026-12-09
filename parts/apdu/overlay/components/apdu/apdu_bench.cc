@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <optional>
+#include <ratio>
 #include <vector>
 
 #include "components/apdu/apdu_command.h"
